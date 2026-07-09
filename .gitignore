@@ -47,3 +47,4 @@ vendor/
 
 # goreleaser
 dist/
+.release-keys/
