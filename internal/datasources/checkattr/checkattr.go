@@ -345,7 +345,7 @@ func FromAPI(ctx context.Context, check *client.Check, diags *diag.Diagnostics) 
 		Type:        types.StringValue(check.Type),
 		Target:      OptionalString(p.Target),
 		Label:       OptionalString(check.Label),
-		Enabled:     types.BoolValue(check.Enabled == "active"),
+		Enabled:     types.BoolValue(check.Enabled == "active" || check.Enabled == "true"),
 		Public:      types.BoolValue(check.Public),
 		Threshold:   OptionalInt64(p.Threshold),
 		Sens:        OptionalInt64(p.Sens),
