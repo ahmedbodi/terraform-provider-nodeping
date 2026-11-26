@@ -6,6 +6,8 @@ import (
 
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/nodeping/terraform-provider-nodeping/internal/client"
 )
 
 // The NodePing API is inconsistent about how it encodes booleans: some
@@ -196,5 +198,33 @@ func TestMergeTagsDoesNotAliasInputs(t *testing.T) {
 	}
 	if configured[0] != "website" {
 		t.Errorf("mergeTags aliased its configuredTags argument: %v", configured)
+	}
+}
+
+func TestAUsernameNodePingDoesNotReturnIsKept(t *testing.T) {
+	model := CheckResourceModel{Username: types.StringValue("admin")}
+
+	(&CheckResource{}).mapCheckToModel(context.Background(), httpCheck(""), &model)
+
+	if want := types.StringValue("admin"); model.Username != want {
+		t.Errorf("username = %v, want %v", model.Username, want)
+	}
+}
+
+func TestAUsernameReturnedByNodePingReplacesTheKnownOne(t *testing.T) {
+	model := CheckResourceModel{Username: types.StringValue("admin")}
+
+	(&CheckResource{}).mapCheckToModel(context.Background(), httpCheck("changed-in-nodeping"), &model)
+
+	if want := types.StringValue("changed-in-nodeping"); model.Username != want {
+		t.Errorf("username = %v, want %v", model.Username, want)
+	}
+}
+
+func httpCheck(username string) *client.Check {
+	return &client.Check{
+		ID:         "201401131142Z6ERP-ABCDEFGH",
+		Type:       "HTTP",
+		Parameters: client.CheckParameters{Target: "https://example.com/health", Username: username},
 	}
 }

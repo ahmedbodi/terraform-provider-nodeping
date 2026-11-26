@@ -825,10 +825,10 @@ func (r *CheckResource) mapCheckToModel(ctx context.Context, check *client.Check
 		model.Port = types.Int64Null()
 	}
 
+	// NodePing doesn't always return the username, so keep the known value
+	// rather than nulling it, which breaks every apply.
 	if check.Parameters.Username != "" {
 		model.Username = types.StringValue(check.Parameters.Username)
-	} else {
-		model.Username = types.StringNull()
 	}
 
 	// The API never returns the password, so there is nothing to map. Callers
