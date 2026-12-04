@@ -236,3 +236,22 @@ func TestDeleteCheck(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestGetCheckAcceptsABooleanQueue(t *testing.T) {
+	// NodePing returns "queue": false for checks not currently queued.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"_id": "201401131142Z6ERP-Z5BI23BH", "queue": false}`))
+	}))
+	defer server.Close()
+	c := NewClient(ClientConfig{APIToken: "test-token", BaseURL: server.URL})
+
+	check, err := c.GetCheck(context.Background(), "201401131142Z6ERP-Z5BI23BH")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if check.ID != "201401131142Z6ERP-Z5BI23BH" {
+		t.Errorf("expected check 201401131142Z6ERP-Z5BI23BH, got %q", check.ID)
+	}
+}
