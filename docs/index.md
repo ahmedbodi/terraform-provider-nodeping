@@ -110,11 +110,15 @@ resource "nodeping_check" "example" {
   type   = "HTTP"
   target = "https://example.com"
   label  = "Example Check"
-  tags   = ["production"]  # Will be merged with default_tags
+  tags   = ["production"]
 }
 ```
 
-The resulting check will have tags: `["managed-by-terraform", "team-devops", "production"]`. Duplicate tags are automatically removed.
+The check's `tags_all` is then `["managed-by-terraform", "team-devops", "production"]` -- the defaults first, then the check's own, with duplicates removed. That is the list NodePing receives.
+
+`tags` itself stays exactly as written in the configuration. The two are kept apart because `tags` is the configuration's own value: merging the defaults into it would make the planned value differ from the configured one, which Terraform rejects with "Provider produced invalid plan".
+
+On import, `tags` is reconstructed from `tags_all` by removing the provider's current `default_tags`.
 
 ## Schema
 
@@ -124,7 +128,7 @@ The resulting check will have tags: `["managed-by-terraform", "team-devops", "pr
 - `customer_id` (String) - SubAccount customer ID for managing SubAccount resources. Can also be set via `NODEPING_CUSTOMER_ID` environment variable.
 - `api_url` (String) - NodePing API base URL. Defaults to `https://api.nodeping.com/api/1`. Can also be set via `NODEPING_API_URL` environment variable.
 - `rate_limit` (Number) - Maximum requests per second to the NodePing API. Defaults to `10`.
-- `max_retries` (Number) - Maximum number of retries for failed requests. Defaults to `3`.
+- `max_retries` (Number) - Maximum number of retries for a failed request: one answered 429 or with a server error, or whose connection failed. A request that creates something is retried only if it cannot have reached NodePing. Defaults to `3`.
 - `retry_wait_min` (Number) - Minimum wait time in seconds between retries. Defaults to `1`.
-- `retry_wait_max` (Number) - Maximum wait time in seconds between retries. Defaults to `30`.
+- `retry_wait_max` (Number) - Maximum wait time in seconds between retries, also for a 429 that asks for a longer wait in `Retry-After`. Defaults to `30`.
 - `default_tags` (List of String) - Default tags to apply to all resources that support tags (e.g., checks). These tags are merged with resource-specific tags.

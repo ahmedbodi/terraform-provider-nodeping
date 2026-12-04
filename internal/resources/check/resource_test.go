@@ -4,25 +4,211 @@ import (
 	"context"
 	"testing"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/nodeping/terraform-provider-nodeping/internal/client"
 )
 
-type credentials struct {
-	Username types.String
-	Password types.String
+// The NodePing API is inconsistent about how it encodes booleans: some
+// endpoints return real JSON booleans, others strings, others 0/1 numbers.
+// parseBoolInterface has to absorb all of them.
+func TestParseBoolInterface(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  bool
+	}{
+		{name: "nil", input: nil, want: false},
+
+		{name: "bool true", input: true, want: true},
+		{name: "bool false", input: false, want: false},
+
+		{name: `string "true"`, input: "true", want: true},
+		{name: `string "1"`, input: "1", want: true},
+		{name: `string "false"`, input: "false", want: false},
+		{name: `string "0"`, input: "0", want: false},
+		{name: "empty string", input: "", want: false},
+		// Deliberately case-sensitive: the API only ever sends lowercase.
+		{name: `string "True" is not truthy`, input: "True", want: false},
+		{name: "arbitrary string", input: "yes", want: false},
+
+		// encoding/json decodes every number into float64.
+		{name: "float64 1", input: float64(1), want: true},
+		{name: "float64 0", input: float64(0), want: false},
+		{name: "float64 negative", input: float64(-1), want: true},
+		{name: "float64 fractional", input: float64(0.5), want: true},
+
+		{name: "int 1", input: 1, want: true},
+		{name: "int 0", input: 0, want: false},
+
+		// Types the switch does not handle must fall through to false
+		// rather than panic.
+		{name: "unhandled type slice", input: []string{"true"}, want: false},
+		{name: "unhandled type map", input: map[string]bool{"v": true}, want: false},
+		{name: "unhandled type int64", input: int64(1), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := parseBoolInterface(tt.input); got != tt.want {
+				t.Errorf("parseBoolInterface(%#v) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
 }
 
-func TestCredentialsNodePingDoesNotReturnAreKept(t *testing.T) {
-	model := CheckResourceModel{
-		Username: types.StringValue("admin"),
-		Password: types.StringValue("s3cret"),
+func TestNormalizeURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "trailing slash removed", input: "https://example.com/", want: "https://example.com"},
+		{name: "no trailing slash unchanged", input: "https://example.com", want: "https://example.com"},
+		{name: "path with trailing slash", input: "https://example.com/api/", want: "https://example.com/api"},
+		{name: "empty string", input: "", want: ""},
+		{name: "only a slash", input: "/", want: ""},
+		// TrimSuffix removes a single occurrence, not all of them.
+		{name: "double trailing slash keeps one", input: "https://example.com//", want: "https://example.com/"},
+		{name: "non-url passthrough", input: "1.2.3.4", want: "1.2.3.4"},
 	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := normalizeURL(tt.input); got != tt.want {
+				t.Errorf("normalizeURL(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// A check with no warning period reaches the provider as "", as no field at
+// all, or -- once saved in the web interface with the field left empty -- as 0.
+// All of them must read as null: 0 in state would demand `warningdays = 0` in
+// configuration, which the schema rejects.
+func TestWarningDaysFromAPI(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  types.Int64
+	}{
+		{name: "positive number", input: float64(21), want: types.Int64Value(21)},
+		{name: "zero from the web interface", input: float64(0), want: types.Int64Null()},
+		{name: "empty string from the API", input: "", want: types.Int64Null()},
+		{name: "field absent", input: nil, want: types.Int64Null()},
+		{name: "negative number", input: float64(-1), want: types.Int64Null()},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := warningDaysFromAPI(tt.input); !got.Equal(tt.want) {
+				t.Errorf("warningDaysFromAPI(%#v) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewCheckResourceMetadata(t *testing.T) {
+	t.Parallel()
+
+	r := NewCheckResource()
+
+	resp := &fwresource.MetadataResponse{}
+	r.Metadata(context.Background(), fwresource.MetadataRequest{ProviderTypeName: "nodeping"}, resp)
+
+	if want := "nodeping_check"; resp.TypeName != want {
+		t.Errorf("TypeName = %q, want %q", resp.TypeName, want)
+	}
+}
+
+func TestMergeTags(t *testing.T) {
+	tests := []struct {
+		name        string
+		defaultTags []string
+		configured  []string
+		want        []string
+	}{
+		{
+			name: "no tags at all yields an empty list, not nil",
+			want: []string{},
+		},
+		{
+			name:        "defaults come first, then the check's own",
+			defaultTags: []string{"managed-by-terraform", "owner-team-sre"},
+			configured:  []string{"website"},
+			want:        []string{"managed-by-terraform", "owner-team-sre", "website"},
+		},
+		{
+			name:       "no defaults configured leaves the check's tags untouched",
+			configured: []string{"website", "critical"},
+			want:       []string{"website", "critical"},
+		},
+		{
+			name:        "a tag repeated in both appears once, in the default's position",
+			defaultTags: []string{"managed-by-terraform", "shared"},
+			configured:  []string{"shared", "website"},
+			want:        []string{"managed-by-terraform", "shared", "website"},
+		},
+		{
+			name:        "duplicates within one list collapse too",
+			defaultTags: []string{"a", "a"},
+			configured:  []string{"b", "b"},
+			want:        []string{"a", "b"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mergeTags(tt.defaultTags, tt.configured)
+
+			if got == nil {
+				t.Fatal("mergeTags returned nil; tags_all is Computed and may not be null")
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("mergeTags() = %v, want %v", got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("mergeTags()[%d] = %q, want %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestMergeTagsDoesNotAliasInputs(t *testing.T) {
+	defaultTags := []string{"managed-by-terraform"}
+	configured := []string{"website"}
+
+	got := mergeTags(defaultTags, configured)
+	got[0] = "mutated"
+
+	if defaultTags[0] != "managed-by-terraform" {
+		t.Errorf("mergeTags aliased its defaultTags argument: %v", defaultTags)
+	}
+	if configured[0] != "website" {
+		t.Errorf("mergeTags aliased its configuredTags argument: %v", configured)
+	}
+}
+
+func TestAUsernameNodePingDoesNotReturnIsKept(t *testing.T) {
+	model := CheckResourceModel{Username: types.StringValue("admin")}
 
 	(&CheckResource{}).mapCheckToModel(context.Background(), httpCheck(""), &model)
 
-	assertCredentials(t, credentials{types.StringValue("admin"), types.StringValue("s3cret")}, model)
+	if want := types.StringValue("admin"); model.Username != want {
+		t.Errorf("username = %v, want %v", model.Username, want)
+	}
 }
 
 func TestAUsernameReturnedByNodePingReplacesTheKnownOne(t *testing.T) {
@@ -30,7 +216,9 @@ func TestAUsernameReturnedByNodePingReplacesTheKnownOne(t *testing.T) {
 
 	(&CheckResource{}).mapCheckToModel(context.Background(), httpCheck("changed-in-nodeping"), &model)
 
-	assertCredentials(t, credentials{types.StringValue("changed-in-nodeping"), types.StringNull()}, model)
+	if want := types.StringValue("changed-in-nodeping"); model.Username != want {
+		t.Errorf("username = %v, want %v", model.Username, want)
+	}
 }
 
 func httpCheck(username string) *client.Check {
@@ -41,9 +229,51 @@ func httpCheck(username string) *client.Check {
 	}
 }
 
-func assertCredentials(t *testing.T, want credentials, model CheckResourceModel) {
-	t.Helper()
-	if got := (credentials{model.Username, model.Password}); got != want {
-		t.Errorf("credentials = %+v, want %+v", got, want)
+// contentFlags holds the optional booleans the API reports even when unset.
+type contentFlags struct {
+	Invert types.Bool
+	Follow types.Bool
+}
+
+func TestReadingOptionalBooleansFromTheAPI(t *testing.T) {
+	cases := map[string]struct {
+		prior    contentFlags
+		apiValue interface{}
+		want     contentFlags
+	}{
+		"API false for a value left unset stays unset": {
+			prior:    contentFlags{types.BoolNull(), types.BoolNull()},
+			apiValue: false,
+			want:     contentFlags{types.BoolNull(), types.BoolNull()},
+		},
+		"API false for a value set to false stays false": {
+			prior:    contentFlags{types.BoolValue(false), types.BoolValue(false)},
+			apiValue: false,
+			want:     contentFlags{types.BoolValue(false), types.BoolValue(false)},
+		},
+		"API true for a value left unset is reported as drift": {
+			prior:    contentFlags{types.BoolNull(), types.BoolNull()},
+			apiValue: true,
+			want:     contentFlags{types.BoolValue(true), types.BoolValue(true)},
+		},
+		"API true for a value set to false is reported as drift": {
+			prior:    contentFlags{types.BoolValue(false), types.BoolValue(false)},
+			apiValue: "true",
+			want:     contentFlags{types.BoolValue(true), types.BoolValue(true)},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			model := CheckResourceModel{Invert: tc.prior.Invert, Follow: tc.prior.Follow}
+			check := &client.Check{Parameters: client.CheckParameters{Invert: tc.apiValue, Follow: tc.apiValue}}
+
+			(&CheckResource{}).mapCheckToModel(context.Background(), check, &model)
+
+			got := contentFlags{Invert: model.Invert, Follow: model.Follow}
+			if got != tc.want {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

@@ -46,6 +46,30 @@ type NewAddress struct {
 	Priority      *int              `json:"priority,omitempty"`
 }
 
+// ContactGroup groups contact addresses so a check can notify all of them
+// through a single notification entry.
+type ContactGroup struct {
+	ID         string   `json:"_id,omitempty"`
+	Type       string   `json:"type,omitempty"`
+	CustomerID string   `json:"customer_id,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	Members    []string `json:"members,omitempty"`
+}
+
+type ContactGroupCreateRequest struct {
+	Name string `json:"name,omitempty"`
+	// Members holds contact *address* IDs, not contact IDs.
+	Members []string `json:"members,omitempty"`
+}
+
+type ContactGroupUpdateRequest struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Members is sent even when empty so that removing every member from a
+	// group actually clears it instead of being omitted from the request.
+	Members []string `json:"members"`
+}
+
 type ContactCreateRequest struct {
 	Name         string       `json:"name,omitempty"`
 	CustRole     string       `json:"custrole,omitempty"`
@@ -60,15 +84,21 @@ type ContactUpdateRequest struct {
 }
 
 type Check struct {
-	ID            string                   `json:"_id,omitempty"`
-	Rev           string                   `json:"_rev,omitempty"`
+	ID string `json:"_id,omitempty"`
+	// Rev, Status, Queue and UUID are bookkeeping fields the provider never
+	// reads. NodePing does not type them consistently: for an inactive check
+	// "queue" arrives as the boolean false instead of a string. A string field
+	// made json.Unmarshal fail on such a check, which broke every plan and
+	// every nodeping_checks read that touched one. Typed as interface{} they
+	// accept whatever the API sends, like FirstDown, Dep and HomeLoc below.
+	Rev           interface{}              `json:"_rev,omitempty"`
 	CustomerID    string                   `json:"customer_id,omitempty"`
 	Label         string                   `json:"label,omitempty"`
 	Type          string                   `json:"type,omitempty"`
 	Interval      json.Number              `json:"interval,omitempty"`
 	Enabled       string                   `json:"enable,omitempty"`
 	Public        bool                     `json:"public,omitempty"`
-	Status        string                   `json:"status,omitempty"`
+	Status        interface{}              `json:"status,omitempty"`
 	Modified      int64                    `json:"modified,omitempty"`
 	Created       int64                    `json:"created,omitempty"`
 	State         int                      `json:"state,omitempty"`
@@ -78,8 +108,8 @@ type Check struct {
 	Dep           interface{}              `json:"dep,omitempty"`
 	Mute          interface{}              `json:"mute,omitempty"`
 	Description   string                   `json:"description,omitempty"`
-	Queue         string                   `json:"queue,omitempty"`
-	UUID          string                   `json:"uuid,omitempty"`
+	Queue         interface{}              `json:"queue,omitempty"`
+	UUID          interface{}              `json:"uuid,omitempty"`
 	RunLocations  interface{}              `json:"runlocations,omitempty"`
 	HomeLoc       interface{}              `json:"homeloc,omitempty"`
 	AutoDiag      bool                     `json:"autodiag,omitempty"`
@@ -149,6 +179,9 @@ type RedisHost struct {
 	Password string `json:"password,omitempty"`
 }
 
+// ContentString, Method, PostData and ServerName are pointers, and the
+// header maps hold pointers, so an update can send "" and null: the values
+// NodePing needs to clear them. nil still means "leave out".
 type CheckCreateRequest struct {
 	Type           string                   `json:"type"`
 	Target         string                   `json:"target,omitempty"`
@@ -166,16 +199,16 @@ type CheckCreateRequest struct {
 	Mute           interface{}              `json:"mute,omitempty"`
 	Description    string                   `json:"description,omitempty"`
 	Tags           []string                 `json:"tags,omitempty"`
-	ContentString  string                   `json:"contentstring,omitempty"`
+	ContentString  *string                  `json:"contentstring,omitempty"`
 	Regex          interface{}              `json:"regex,omitempty"`
 	Invert         interface{}              `json:"invert,omitempty"`
 	Follow         interface{}              `json:"follow,omitempty"`
-	Method         string                   `json:"method,omitempty"`
+	Method         *string                  `json:"method,omitempty"`
 	StatusCode     interface{}              `json:"statuscode,omitempty"`
-	SendHeaders    map[string]string        `json:"sendheaders,omitempty"`
-	ReceiveHeaders map[string]string        `json:"receiveheaders,omitempty"`
+	SendHeaders    map[string]*string       `json:"sendheaders,omitempty"`
+	ReceiveHeaders map[string]*string       `json:"receiveheaders,omitempty"`
 	Data           interface{}              `json:"data,omitempty"`
-	PostData       string                   `json:"postdata,omitempty"`
+	PostData       *string                  `json:"postdata,omitempty"`
 	Port           interface{}              `json:"port,omitempty"`
 	Username       string                   `json:"username,omitempty"`
 	Password       string                   `json:"password,omitempty"`
@@ -188,7 +221,7 @@ type CheckCreateRequest struct {
 	DNSRD          interface{}              `json:"dnsrd,omitempty"`
 	Transport      string                   `json:"transport,omitempty"`
 	WarningDays    interface{}              `json:"warningdays,omitempty"`
-	ServerName     string                   `json:"servername,omitempty"`
+	ServerName     *string                  `json:"servername,omitempty"`
 	Email          string                   `json:"email,omitempty"`
 	Database       string                   `json:"database,omitempty"`
 	Query          string                   `json:"query,omitempty"`
@@ -214,6 +247,19 @@ type CheckCreateRequest struct {
 
 type CheckUpdateRequest struct {
 	CheckCreateRequest
+
+	// NodePing replaces a check's notifications and tags with the lists an
+	// update sends, but keeps them when the update leaves a list out or sends
+	// null. The embedded create request omits empty lists, so removing the
+	// last notification or the last tag never reached NodePing: the apply
+	// failed with an inconsistent result and NodePing kept notifying.
+	//
+	// These fields shadow the embedded ones (encoding/json picks the
+	// shallower field) and are not omitempty. Set them to an empty slice to
+	// clear a list; leaving one nil sends null, which NodePing treats as
+	// "keep what is there".
+	Notifications []map[string]interface{} `json:"notifications"`
+	Tags          []string                 `json:"tags"`
 }
 
 type Notification struct {

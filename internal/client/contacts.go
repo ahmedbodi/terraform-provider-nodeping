@@ -25,11 +25,11 @@ func (c *Client) GetContact(ctx context.Context, id string) (*Contact, error) {
 		method: http.MethodGet,
 		path:   "/contacts/" + url.PathEscape(id),
 	}, &result)
+	if err == nil && result.ID == "" {
+		err = errNoID
+	}
 	if err != nil {
-		if apiErr, ok := err.(*APIError); ok && apiErr.IsNotFound() {
-			return nil, &NotFoundError{ResourceType: "contact", ResourceID: id}
-		}
-		return nil, fmt.Errorf("failed to get contact: %w", err)
+		return nil, confirmGone(ctx, &c.contactList, c.ListContacts, "contact", id, fmt.Errorf("failed to get contact: %w", err))
 	}
 	return &result, nil
 }
@@ -41,8 +41,11 @@ func (c *Client) CreateContact(ctx context.Context, req ContactCreateRequest) (*
 		path:   "/contacts",
 		body:   req,
 	}, &result)
+	// A list sent before now may lack the new contact, which even a failed
+	// create may have added.
+	c.contactList.created()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create contact: %w", err)
+		return nil, createError("contact", req.Name, err)
 	}
 	return &result, nil
 }
@@ -53,6 +56,8 @@ func (c *Client) UpdateContact(ctx context.Context, id string, req ContactUpdate
 		method: http.MethodPut,
 		path:   "/contacts/" + url.PathEscape(id),
 		body:   req,
+		// New addresses are added, so the update is not repeatable.
+		addsSomething: len(req.NewAddresses) > 0,
 	}, &result)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update contact: %w", err)
@@ -67,7 +72,7 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 		path:   "/contacts/" + url.PathEscape(id),
 	}, &result)
 	if err != nil {
-		return fmt.Errorf("failed to delete contact: %w", err)
+		return confirmGone(ctx, &c.contactList, c.ListContacts, "contact", id, fmt.Errorf("failed to delete contact: %w", err))
 	}
 	if !result.OK {
 		return fmt.Errorf("delete contact returned ok=false")

@@ -2,70 +2,102 @@
 page_title: "nodeping_checks Data Source - terraform-provider-nodeping"
 subcategory: ""
 description: |-
-  Fetches all NodePing checks with optional filtering.
+  Fetches all NodePing checks.
 ---
 
 # nodeping_checks (Data Source)
 
-Fetches all NodePing checks with optional filtering.
+Fetches all NodePing checks, optionally filtered by type. Each entry carries the
+same attributes as the `nodeping_check` data source, including the check-type
+specific parameters.
 
 ## Example Usage
 
-### Fetch All Checks
-
 ```hcl
-data "nodeping_checks" "all" {}
-
-output "all_check_ids" {
-  value = [for c in data.nodeping_checks.all.checks : c.id]
-}
-```
-
-### Filter by Type
-
-```hcl
-data "nodeping_checks" "http_only" {
+data "nodeping_checks" "http" {
   type = "HTTP"
 }
 
-output "http_check_labels" {
-  value = [for c in data.nodeping_checks.http_only.checks : c.label]
+output "targets" {
+  value = [for c in data.nodeping_checks.http.checks : c.target]
 }
 ```
 
-### Find Failing Checks
+Filtering on a type-specific parameter:
 
 ```hcl
-data "nodeping_checks" "all" {}
-
-output "failing_checks" {
-  value = [for c in data.nodeping_checks.all.checks : c.label if c.state == 0]
-}
-```
-
-### Find Disabled Checks
-
-```hcl
-data "nodeping_checks" "all" {}
-
-output "disabled_checks" {
-  value = [for c in data.nodeping_checks.all.checks : c.label if !c.enabled]
+output "following_redirects" {
+  value = [
+    for c in data.nodeping_checks.http.checks : c.label
+    if c.follow == true
+  ]
 }
 ```
 
 ## Argument Reference
 
-- `type` - (Optional) Filter checks by type (e.g., `HTTP`, `DNS`, `SSL`).
+- `type` - (Optional) Only return checks of this type.
 
 ## Attribute Reference
 
-- `checks` - List of checks matching the filter. Each check contains:
-  - `id` - The unique identifier of the check.
-  - `customer_id` - The customer ID (account ID) that owns this check.
-  - `type` - The type of check.
-  - `target` - The target URL, hostname, or IP address.
-  - `label` - The display label for the check.
-  - `enabled` - Whether the check is enabled.
-  - `interval` - Check interval in minutes.
-  - `state` - Current state: `0` (failing) or `1` (passing).
-  - `tags` - List of tags.
+- `checks` - Matching checks, **ordered by ID** so the list is stable between
+  plans. Each entry contains `id` plus:
+
+- `customer_id` - The customer ID (account ID) that owns this check.
+- `type` - The check type, for example HTTP, PING or SSL.
+- `target` - The target the check runs against.
+- `label` - The display label of the check.
+- `enabled` - Whether the check is enabled.
+- `public` - Whether the check has a public reports page.
+- `interval` - How often the check runs, in minutes.
+- `threshold` - Timeout in seconds for the check.
+- `sens` - Number of rechecks before the check is considered down.
+- `mute` - Whether notifications for this check are muted.
+- `autodiag` - Whether automatic diagnostics are enabled.
+- `dep` - ID of the check this one depends on for notifications.
+- `state` - Current state of the check (0 = failing, 1 = passing).
+- `created` / `modified` - Timestamps in milliseconds.
+- `description` - Free-form description of the check.
+- `tags` - Tags assigned to the check.
+- `runlocations` - Probe locations the check runs from.
+- `homeloc` - Preferred probe location for the check.
+
+### HTTP family
+
+- `contentstring`, `regex`, `invert`, `follow`, `method`, `statuscode`,
+  `sendheaders`, `receiveheaders`, `postdata`
+
+### Connection
+
+- `port`, `username`, `secure`, `verify`, `ipv6`, `servername`, `transport`
+
+### DNS
+
+- `dnstype`, `dnstoresolve`, `dnssection`, `dnsrd`
+
+### Certificates
+
+- `warningdays`, `clientcert`
+
+### Databases and services
+
+- `email`, `database`, `query`, `namespace`, `sshkey`, `snmpv`
+
+### Audio
+
+- `verifyvolume`, `volumemin`
+
+### Notifications
+
+- `notifications` - Who is notified when the check changes state, in the order
+  the API returns them. Each entry contains:
+  - `contact_id` - ID of the notified contact or contact group.
+  - `delay` - Minutes to wait before notifying.
+  - `schedule` - Notification schedule the contact is notified on.
+
+## Credentials
+
+`password` and `snmpcom` are **not** exposed. A data source exists to be read,
+and its values land in state and in plan output, so a stored secret has no
+business there. `sshkey` and `clientcert` are exposed because the API returns
+NodePing's *identifier* for a stored key, not the key material.

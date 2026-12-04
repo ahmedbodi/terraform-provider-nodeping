@@ -17,8 +17,24 @@ archives:
   - formats: [zip]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
+# Both the Terraform and the OpenTofu registry read the protocol version from
+# this manifest. Without it they assume protocol 5.0, while the plugin
+# framework actually serves 6.0 -- so a Terraform version that only speaks 5
+# would select this provider and then fail at runtime.
+release:
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+# The manifest has to be listed here as well as under `release`. The registry
+# refuses a release whose assets are not all covered by SHA256SUMS -- it
+# reports "missing SHA256 checksum for ..._manifest.json" and never ingests
+# the version.
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
 
 signs:
   - artifacts: checksum

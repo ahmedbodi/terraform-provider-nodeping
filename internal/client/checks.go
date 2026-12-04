@@ -25,11 +25,11 @@ func (c *Client) GetCheck(ctx context.Context, id string) (*Check, error) {
 		method: http.MethodGet,
 		path:   "/checks/" + url.PathEscape(id),
 	}, &result)
+	if err == nil && result.ID == "" {
+		err = errNoID
+	}
 	if err != nil {
-		if apiErr, ok := err.(*APIError); ok && apiErr.IsNotFound() {
-			return nil, &NotFoundError{ResourceType: "check", ResourceID: id}
-		}
-		return nil, fmt.Errorf("failed to get check: %w", err)
+		return nil, confirmGone(ctx, &c.checkList, c.ListChecks, "check", id, fmt.Errorf("failed to get check: %w", err))
 	}
 	return &result, nil
 }
@@ -41,8 +41,15 @@ func (c *Client) CreateCheck(ctx context.Context, req CheckCreateRequest) (*Chec
 		path:   "/checks",
 		body:   req,
 	}, &result)
+	// A list sent before now may lack the new check, which even a failed
+	// create may have added.
+	c.checkList.created()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create check: %w", err)
+		name := req.Label
+		if name == "" {
+			name = req.Target
+		}
+		return nil, createError("check", name, err)
 	}
 	return &result, nil
 }
@@ -67,7 +74,7 @@ func (c *Client) DeleteCheck(ctx context.Context, id string) error {
 		path:   "/checks/" + url.PathEscape(id),
 	}, &result)
 	if err != nil {
-		return fmt.Errorf("failed to delete check: %w", err)
+		return confirmGone(ctx, &c.checkList, c.ListChecks, "check", id, fmt.Errorf("failed to delete check: %w", err))
 	}
 	if !result.OK {
 		return fmt.Errorf("delete check returned ok=false")

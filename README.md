@@ -1,17 +1,21 @@
 # Terraform Provider for NodePing
 
-[![Go Version](https://img.shields.io/badge/Go-1.25-blue.svg)](https://golang.org/)
-[![Terraform](https://img.shields.io/badge/Terraform-1.14+-purple.svg)](https://www.terraform.io/)
-[![License](https://img.shields.io/badge/License-MPL--2.0-green.svg)](LICENSE)
+[![Tests](https://github.com/phizzl/terraform-provider-nodeping/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/phizzl/terraform-provider-nodeping/actions/workflows/test.yml)
+[![Security](https://github.com/phizzl/terraform-provider-nodeping/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/phizzl/terraform-provider-nodeping/actions/workflows/security.yml)
+
+[![Terraform Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.terraform.io%2Fv1%2Fproviders%2Fphizzl%2Fnodeping&query=%24.version&label=terraform%20registry&color=844FBA&logo=terraform)](https://registry.terraform.io/providers/phizzl/nodeping/latest)
+[![Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.terraform.io%2Fv1%2Fproviders%2Fphizzl%2Fnodeping&query=%24.downloads&label=downloads&color=844FBA&logo=terraform)](https://registry.terraform.io/providers/phizzl/nodeping/latest)
+[![Go](https://img.shields.io/github/go-mod/go-version/phizzl/terraform-provider-nodeping?logo=go)](go.mod)
+[![Terraform](https://img.shields.io/badge/Terraform-1.14+-purple.svg?logo=terraform)](https://www.terraform.io/)
+[![License](https://img.shields.io/github/license/phizzl/terraform-provider-nodeping?color=green)](LICENSE)
+[![ko-fi](https://img.shields.io/badge/Ko--fi-Support%20this%20project-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/phizzl)
 
 A Terraform provider for managing [NodePing](https://nodeping.com/) monitoring resources.
-
-**Timestamp**: 2026-01-27T08:33:00Z  
-**Meta-prompt version**: v3.8
 
 ## Features
 
 - **Contacts Management**: Create, read, update, and delete NodePing contacts with multiple notification addresses
+- **Contact Groups**: Bundle contact addresses into groups so a check can notify all of them through one entry
 - **Checks Management**: Full CRUD support for all 30+ NodePing check types
 - **Multi-Account Support**: Manage resources across primary accounts and SubAccounts using provider aliases
 - **Secure Authentication**: API token via configuration or environment variables
@@ -20,7 +24,7 @@ A Terraform provider for managing [NodePing](https://nodeping.com/) monitoring r
 ## Requirements
 
 - [Terraform](https://www.terraform.io/downloads.html) >= 1.14
-- [Go](https://golang.org/doc/install) >= 1.25 (for building from source)
+- [Go](https://golang.org/doc/install) >= 1.26 (for building from source)
 - A [NodePing](https://nodeping.com/) account with API access
 
 ## Installation
@@ -32,7 +36,7 @@ terraform {
   required_providers {
     nodeping = {
       source  = "ahmedbodi/nodeping"
-      version = "~> 0.2"
+      version = "~> 0.3"
     }
   }
 }
@@ -41,7 +45,7 @@ terraform {
 ### Building from Source
 
 ```bash
-git clone https://gitlab.com/your-org/terraform-provider-nodeping.git
+git clone https://github.com/phizzl/terraform-provider-nodeping.git
 cd terraform-provider-nodeping
 go build -o terraform-provider-nodeping
 ```
@@ -93,6 +97,11 @@ provider "nodeping" {
   max_retries    = 3   # Maximum retry attempts
   retry_wait_min = 1   # Minimum wait between retries (seconds)
   retry_wait_max = 30  # Maximum wait between retries (seconds)
+
+  # Optional: tags applied to every check, merged with each check's own tags.
+  # The merged result is exposed as the check's tags_all attribute; tags keeps
+  # whatever the configuration itself set.
+  default_tags = ["managed-by-terraform"]
 }
 ```
 
@@ -273,7 +282,37 @@ Manages a NodePing monitoring check.
 | `sens` | int | No | Rechecks before status change |
 | `dep` | string | No | Check ID for notification dependency (suppresses notifications if dependent check is failing) |
 | `runlocations` | list | No | Probe locations |
-| `tags` | list | No | Tags for grouping |
+| `tags` | list | No | Tags for grouping, as written in the configuration |
+| `tags_all` | list | read-only | Every tag on the check: `tags` merged with the provider's `default_tags` |
+
+### nodeping_contactgroup
+
+Manages a NodePing contact group. Members are contact **address** IDs, not contact IDs.
+
+**Example:**
+
+```hcl
+resource "nodeping_contactgroup" "escalation" {
+  name = "Escalation"
+
+  members = [
+    nodeping_contact.oncall.address[0].id,
+    nodeping_contact.backup.address[0].id,
+  ]
+}
+
+resource "nodeping_check" "site" {
+  type   = "HTTP"
+  target = "https://example.com"
+  label  = "Website"
+
+  notifications {
+    contact_id = nodeping_contactgroup.escalation.id
+    delay      = 0
+    schedule   = "All"
+  }
+}
+```
 
 ## Data Sources
 
@@ -295,23 +334,56 @@ Fetch all contacts.
 data "nodeping_contacts" "all" {}
 ```
 
+### nodeping_contactgroup
+
+Fetch a single contact group by ID.
+
+```hcl
+data "nodeping_contactgroup" "escalation" {
+  id = "201205050153W2Q4C-G-1ZIYU"
+}
+```
+
+### nodeping_contactgroups
+
+Fetch all contact groups.
+
+```hcl
+data "nodeping_contactgroups" "all" {}
+```
+
 ### nodeping_check
 
-Fetch a single check by ID.
+Fetch a single check by ID, including the check-type specific parameters.
+Credentials (`password`, `snmpcom`) are deliberately not exposed.
 
 ```hcl
 data "nodeping_check" "example" {
   id = "201205050153W2Q4C-0J2HSIRF"
 }
+
+output "expected_content" {
+  value = data.nodeping_check.example.contentstring
+}
 ```
 
 ### nodeping_checks
 
-Fetch all checks with optional filtering.
+Fetch all checks with optional filtering. Each entry carries the same attributes
+as `nodeping_check`, including the check-type specific parameters, and the list
+is ordered by ID.
 
 ```hcl
 data "nodeping_checks" "http_only" {
   type = "HTTP"
+}
+
+# Filtering on a check-type specific parameter
+output "following_redirects" {
+  value = [
+    for c in data.nodeping_checks.http_only.checks : c.label
+    if c.follow == true
+  ]
 }
 ```
 
@@ -337,6 +409,16 @@ terraform import nodeping_check.example 201205050153W2Q4C-0J2HSIRF
 terraform import nodeping_check.example CUSTOMER_ID:201205050153W2Q4C-0J2HSIRF
 ```
 
+### Import a Contact Group
+
+```bash
+# Primary account
+terraform import nodeping_contactgroup.example 201205050153W2Q4C-G-1ZIYU
+
+# SubAccount
+terraform import nodeping_contactgroup.example CUSTOMER_ID:201205050153W2Q4C-G-1ZIYU
+```
+
 ## Security Considerations
 
 ### Sensitive Data
@@ -344,6 +426,11 @@ terraform import nodeping_check.example CUSTOMER_ID:201205050153W2Q4C-0J2HSIRF
 - **API Token**: Marked as sensitive; never logged or stored in state
 - **Contact Addresses**: Email addresses and phone numbers are marked as sensitive
 - **Passwords**: Check passwords (FTP, SSH, etc.) are marked as sensitive
+- **SNMP community strings**: `snmpcom` is treated as a credential and redacted
+- **Data sources never expose credentials**: `nodeping_check` and
+  `nodeping_checks` omit `password` and `snmpcom` entirely. `sshkey` and
+  `clientcert` return NodePing's identifier for a stored key, not the key
+  material.
 
 ### Terraform State
 
@@ -395,7 +482,7 @@ gosec ./...
 2. Create a feature branch
 3. Make your changes
 4. Run tests and linting
-5. Submit a merge request
+5. Submit a pull request
 
 ## License
 
@@ -405,13 +492,30 @@ This project is licensed under the Mozilla Public License 2.0 - see the [LICENSE
 
 - [NodePing Documentation](https://nodeping.com/documentation.html)
 - [NodePing API Reference](https://nodeping.com/docs-api-overview.html)
-- [Issue Tracker](https://gitlab.com/your-org/terraform-provider-nodeping/-/issues)
+- [Issue Tracker](https://github.com/phizzl/terraform-provider-nodeping/issues)
+- [Source Repository](https://github.com/phizzl/terraform-provider-nodeping)
+
+If this provider saves you time, you can support its development on Ko-fi:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/phizzl)
 
 ## Pinned Versions
 
-| Component | Version |
-|-----------|---------|
-| Go | 1.25 |
-| Terraform CLI | 1.14 |
-| terraform-plugin-framework | latest compatible |
-| terraform-plugin-testing | latest compatible |
+<!-- versions:start -->
+<!-- Generated by scripts/sync-readme-versions.sh - do not edit by hand. -->
+
+| Component | Version | Defined in |
+|-----------|---------|------------|
+| Go (toolchain used to build and test) | 1.27 | `Dockerfile`, `.github/workflows/` |
+| Go (minimum required) | 1.26.0 | `go.mod` |
+| Terraform CLI (acceptance tests) | 1.14 | `Dockerfile` |
+| Alpine (runtime image) | 3.24 | `Dockerfile` |
+| terraform-plugin-framework | v1.19.0 | `go.mod` |
+| terraform-plugin-framework-validators | v0.19.0 | `go.mod` |
+| terraform-plugin-testing | v1.16.0 | `go.mod` |
+<!-- versions:end -->
+
+The badge at the top of this file reads the Go version straight from `go.mod`,
+and the table above is generated by `scripts/sync-readme-versions.sh` from
+`go.mod` and the `Dockerfile`. CI runs that script with `--check`, so a
+dependency bump that leaves this table stale fails the build.

@@ -190,7 +190,14 @@ resource "nodeping_check" "service" {
 
 ### Tagging
 
-- `tags` - (Optional) List of tags for grouping checks.
+- `tags` - (Optional) List of tags for grouping checks, as written in the
+  configuration. The provider's `default_tags` are not included here.
+
+### Attribute Reference (tags)
+
+- `tags_all` - Every tag applied to the check: `tags` merged with the
+  provider's `default_tags`, defaults first, deduplicated. This is what the
+  check actually carries in NodePing.
 
 ### Notifications Block
 
@@ -224,7 +231,7 @@ resource "nodeping_check" "service" {
 
 ### SSL/TLS Arguments
 
-- `warningdays` - (Optional) Days before expiry to fail check.
+- `warningdays` - (Optional) Days before expiry to fail check. Leave unset for the check to fail only once the certificate expires. NodePing's web interface stores that as `0`, which reads back as unset.
 - `servername` - (Optional) Server name for SNI.
 - `verify` - (Optional) Verify SSL certificate.
 - `secure` - (Optional) SSL mode: `false`, `ssl`, `starttls`.
