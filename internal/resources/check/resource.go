@@ -655,24 +655,12 @@ func (r *CheckResource) mapCheckToModel(ctx context.Context, check *client.Check
 
 	// Map boolean fields from API - only set if API returns a value
 	// These fields are check-type specific and may not be returned by the API
-	if check.Parameters.Regex != nil {
-		model.Regex = types.BoolValue(parseBoolInterface(check.Parameters.Regex))
-	}
-	if check.Parameters.Invert != nil {
-		model.Invert = types.BoolValue(parseBoolInterface(check.Parameters.Invert))
-	}
-	if check.Parameters.Follow != nil {
-		model.Follow = types.BoolValue(parseBoolInterface(check.Parameters.Follow))
-	}
-	if check.Parameters.IPv6 != nil {
-		model.IPv6 = types.BoolValue(parseBoolInterface(check.Parameters.IPv6))
-	}
-	if check.Parameters.Verify != nil {
-		model.Verify = types.BoolValue(parseBoolInterface(check.Parameters.Verify))
-	}
-	if check.Parameters.DNSRD != nil {
-		model.DNSRD = types.BoolValue(parseBoolInterface(check.Parameters.DNSRD))
-	}
+	model.Regex = readOptionalBool(check.Parameters.Regex, model.Regex)
+	model.Invert = readOptionalBool(check.Parameters.Invert, model.Invert)
+	model.Follow = readOptionalBool(check.Parameters.Follow, model.Follow)
+	model.IPv6 = readOptionalBool(check.Parameters.IPv6, model.IPv6)
+	model.Verify = readOptionalBool(check.Parameters.Verify, model.Verify)
+	model.DNSRD = readOptionalBool(check.Parameters.DNSRD, model.DNSRD)
 	// Mute is a top-level field that the API always returns
 	model.Mute = types.BoolValue(parseBoolInterface(check.Mute))
 
@@ -834,6 +822,23 @@ func normalizeURL(u string) string {
 
 // parseBoolInterface converts various interface{} types to bool.
 // NodePing API returns booleans as bool, string ("true"/"false"), or numbers (0/1).
+// readOptionalBool maps an optional boolean from the API onto the model.
+// The API reports false for options that were never set, so false keeps an
+// unset value unset instead of producing an inconsistent result after apply.
+// e.g. config omits invert, API returns "invert": false -> invert stays null.
+func readOptionalBool(api interface{}, prior types.Bool) types.Bool {
+	if api == nil {
+		return prior
+	}
+
+	value := parseBoolInterface(api)
+	if !value && prior.IsNull() {
+		return prior
+	}
+
+	return types.BoolValue(value)
+}
+
 func parseBoolInterface(v interface{}) bool {
 	if v == nil {
 		return false
